@@ -5,6 +5,98 @@
 
 ---
 
+## 2026.11.28 — calamares + calamares-next: the module skip list works again
+
+### What Changed
+
+- `-DSKIP_MODULES` is meant to leave out 37 upstream modules Kiro doesn't use, but it skipped only `bootloader`.
+  The other 36 (`contextualprocess`, `displaymanager`, `dummypython`, `netinstall`, `packages`, `packagechooser`,
+  `shellprocess`, `tracking`, `zfs`, …) were built and shipped in every calamares and calamares-next package.
+  calamares-next now really skips all 37. Smaller package, shorter build.
+- Safe for Kiro: none of the 37 is in `settings.conf`. Kiro uses its own `kiro_packages`, `kiro_bootloader`,
+  `kiro_displaymanager` and `chwd` from kiro-calamares-config.
+- -next only. Production `calamares` follows after a kiro-iso-next install. **`kirotux-calamares` has the same bug
+  but must not get this fix as is:** KIROTUX's `settings.conf` uses `packagechooserq@bootloader`, which is on its skip
+  list and only works because of the bug. Take `packagechooserq` off that list in the same edit.
+
+### Technical Details
+
+- Cause: the list was a double-quoted string over 37 lines, indented with tabs. Bash's backslash-newline removes
+  the newlines but keeps the tabs, and upstream splits the list with `string(REPLACE " " ";" …)` only
+  (`src/modules/CMakeLists.txt`), so names like `<tab><tab><tab>contextualprocess` never matched.
+- Fix: the names live in a bash array `_skip_modules=( … )` above `build()`, one per line, passed as
+  `-DSKIP_MODULES="${_skip_modules[*]}"` (joined with single spaces).
+- Verified with a CMake configure of the fork's `d62849a`: 37 × "Skipping module … (user request)"; the 23 upstream
+  modules still built are exactly the upstream ones Kiro's `settings.conf` uses.
+- Edited in `calamares-next-3.4.2.r4.g841b478-19/` (the newest folder; flow-calamares-next copies it to `-20`).
+- Built as `calamares-next-3.4.2.r20.gd62849a-20`: 23 modules in `/usr/lib/calamares/modules` (production `-19`
+  still has 58), installed size 8.0 MB instead of 10.7 MB.
+- kiro-iso-next install with `-20` (UEFI VM, Erase disk): all 42 jobs ran, root type set, no failed units.
+- Then ported to production: `calamares-3.4.2.r4.g841b478-19/PKGBUILD` now equals calamares-next's except the
+  name, pkgrel, `conflicts=` and `provides=` lines; flow-calamares builds it as `-20`.
+- New `.codespellrc`: the global pre-commit hook runs codespell on `.desktop` files, and the translations in
+  `cal-kiro.desktop` (`Sistem`, `Instal`, `Instale`, `Installator`) blocked every commit of a new build folder.
+
+### Files Modified
+
+- `.codespellrc`
+- `calamares-next-3.4.2.r4.g841b478-19/PKGBUILD`
+- `calamares-3.4.2.r4.g841b478-19/PKGBUILD`
+- `CHANGELOG.md`
+
+## 2026.11.28 — calamares-next: systemd root partition type + formats follow the picked language
+
+### What Changed
+
+- **UEFI installs mark `/` with the systemd root partition type** (`SD_GPT_ROOT_X86_64`,
+  `4f68bce3-e8cd-4db1-96e7-fbcaf984b709`). With systemd-boot (Kiro's UEFI default) systemd's gpt-auto
+  generator can then find the root partition by itself, so a broken `fstab` or boot entry no longer
+  leaves the system unbootable. Ported from CachyOS cachyos-calamares `6d6b96fc0`.
+- **Picking a language on the Welcome page now also sets the number, date and currency formats.** Before,
+  GeoIP set the location while the UI was still English, every `LC_*` became `en_US`, and a language
+  picked afterwards only changed `LANG` (picard, 2026-11-24: `LANG=nl_BE`, US dates and dollars). Every
+  Calamares distro with GeoIP has this bug; upstream, CachyOS and mainstreamos are unchanged.
+- **-next only.** Production `calamares` follows after an install test in 2–3 languages.
+
+### Technical Details
+
+- `0002-partition-root-systemd-gpt-type.patch` — `PartitionLayout::createPartitions()`: when a layout
+  entry has no `partType`, its mount point is `/` and `PartUtils::isEfiSystem()`, call
+  `setType("4f68bce3-…")`. An explicit `type:` in a `partitionLayout` still wins; Kiro sets none.
+- `0003-locale-recompute-lc-on-language-change.patch` — `src/modules/locale/Config.cpp`: the no-argument
+  `Config::setCurrentLocation()` runs on every locale-page activation (`LocaleViewStep::onActivate`). When
+  the language is not explicit, a location is set and `explicit_lc` is false, it now copies the `lc_*`
+  fields from `automaticLocaleConfiguration()` (which reads the Welcome page's `LANG` from GlobalStorage)
+  and emits `currentLCStatusChanged` / `currentLCCodeChanged`. The 9-field copy is a static helper
+  `copyLCValues()`, shared with the location overload. Formats set by hand on the locale page stay.
+- Both patches apply without fuzz on the fork's HEAD `d62849a` (the `3.4.2.r20` source) and the locale +
+  partition modules compile there without new warnings.
+- Added to `source=` / `sha256sums` and applied in `prepare()` after the 0001 keyboard patch.
+- `pkgver` set to `3.4.2.r20.gd62849a` (was the stale `r4.g841b478` placeholder). When `pkgver()` returns
+  a different value, makepkg rewrites `pkgrel=1`. That is why kiro_repo holds `r20.gd62849a-1`, and why
+  the patched build would have come out under the same file name. With the two in step, the build keeps
+  its folder's pkgrel (`-19`) and is a real upgrade.
+- **Built and verified (install 1, VirtualBox "Kiro next", UEFI, kiro-iso-next, 2026-11-28):**
+  `calamares-next-3.4.2.r20.gd62849a-19` on the live ISO. GeoIP answered Europe/Brussels at 07:09:48; Nederlands
+  was picked 53 s later. The target's `/etc/locale.conf` has `LANG` and every `LC_*` = `nl_BE.UTF-8`, and
+  `/` (`sda2`, ext4) has PARTTYPE `4f68bce3-e8cd-4db1-96e7-fbcaf984b709`. **Install 2 (encrypted, Deutsch picked 5 s after GeoIP)**:
+  LUKS2 root on `sda2` with PARTTYPE `4f68bce3-…`, unlocks and boots (systemd-boot, `rd.luks.uuid`); every `LC_*` =
+  `de_BE.UTF-8`. **Install 3 (Français picked
+  13 s after GeoIP, then language and formats both set by hand to English (US) on the locale page, back to Welcome
+  with French still selected, forward again)**: the hand-set values stayed, and the target's `/etc/locale.conf` has
+  `LANG` and every `LC_*` = `en_US.UTF-8`. All three -next installs passed.
+- **Production `calamares` gets the same changes** (2026-11-28, after the v26.12.01 release): both patches copied into
+  `calamares-3.4.2.r4.g841b478-18/`, and its PKGBUILD now matches calamares-next's apart from `pkgname`,
+  `conflicts` and `provides`. That includes `pkgver=3.4.2.r20.gd62849a`: the build becomes `-19`, not another `-1`.
+
+### Files Modified
+
+- `calamares-next-3.4.2.r4.g841b478-18/PKGBUILD`
+- `calamares-next-3.4.2.r4.g841b478-18/0002-partition-root-systemd-gpt-type.patch` (new)
+- `calamares-next-3.4.2.r4.g841b478-18/0003-locale-recompute-lc-on-language-change.patch` (new)
+- `calamares-3.4.2.r4.g841b478-18/PKGBUILD`, `0002-…patch`, `0003-…patch` (production)
+- `CHANGELOG.md`
+
 ## 2026.11.03 — calamares-next: drop untranslated languages from the language menu
 
 ### What Changed

@@ -1,0 +1,3 @@
+[codespell]
+# Correct translations in cal-kiro.desktop (az/tr "Sistem", id "Instal", pt "Instale", ie "Installator")
+ignore-words-list = sistem,instal,instale,installator
